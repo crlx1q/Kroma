@@ -1,0 +1,24 @@
+Kroma Studio 0.2.0
+
+Original visual design, Kroma mark, editable samples and editor implementation.
+Third-party notices:
+
+• Liquid Glass @dazecoop/liquid-glass 0.1.3, David Cooper, MIT.
+  https://github.com/dazecoop/liquid-glass/tree/dd81c286b8c3dbf254bd7773463490bc3c4de521
+  Source checked out and reviewed: src/glass.js. The Kroma layer is a Rust
+  adaptation of SDF distance, circular bevel and edge highlight ideas. It uses
+  scene pixels instead of a reflected DOM. It adds local-pixel RGBA sampling,
+  animated release, tint, optional frosted canvas, controls and export. No
+  third-party runtime, mirrors, logos or demos were copied into the editor.
+  See liquid-glass.txt. This is not a claim about the source of a reference video.
+• Inter variable font, Rasmus Andersson and the Inter Project Authors.
+  Latin, Cyrillic, Cyrillic Extended. Supplied by @fontsource-variable/inter 5.2.5.
+  https://github.com/rsms/inter • SIL Open Font License 1.1 (inter.txt).
+• Rust compiler and standard library (target wasm32-unknown-unknown), crates
+  in Cargo.lock. See rust.txt. No third-party JavaScript is required.
+
+
+Tabler Icons 3.35.0 outline (Pawel Kuna and contributors), MIT.
+https://github.com/tabler/tabler-icons/tree/v3.35.0/icons/outline
+Source SVG contours unchanged; display uses the original rounded stroke and
+a padded viewBox. See tabler.txt for the full license.

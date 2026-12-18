@@ -1,0 +1,60 @@
+'use strict';
+const fs=require('node:fs'),path=require('node:path'),url=require('node:url'),assert=require('node:assert/strict');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/chromium',args:['--no-sandbox','--disable-gpu','--renderer-process-limit=2']});
+ try{
+  const ctx=await browser.newContext({viewport:{width:1280,height:850},offline:true,acceptDownloads:true});
+  const p=await ctx.newPage(), errors=[];p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(7000);
+  const entry=url.pathToFileURL(path.resolve(__dirname,'../dist/Kroma.html')).href;
+  await p.goto(entry);await p.waitForFunction(()=>U.ready);await p.evaluate(()=>newProject('blank'));
+  const raw=await p.evaluate(()=>{const c=makeCanvas(200,160),x=c.getContext('2d');x.fillStyle='#dd2720';x.fillRect(0,0,100,160);x.fillStyle='#155cce';x.fillRect(100,0,100,160);return c.toDataURL()});
+  await p.locator('#imgInput').setInputFiles({name:'Фото.png',mimeType:'image/png',buffer:Buffer.from(raw.split(',')[1],'base64')});
+  await p.waitForFunction(()=>K.one()?.kind==='image');
+  const original=await p.evaluate(()=>K.one().asset);
+  const pixel=src=>p.evaluate(async s=>{const n=await imageRead(s),c=makeCanvas(n.width,n.height),x=c.getContext('2d');x.drawImage(n,0,0);return [[25,25],[165,95],[80,40]].map(([x0,y0])=>Array.from(x.getImageData(x0,y0,1,1).data))},src);
+  async function selectLasso(){
+    await p.locator('#right [data-do=photo]').click();
+    await p.locator('[data-photo-tool=lasso]').click();
+    const b=await p.locator('#photoSurface').boundingBox();
+    const mouse=(x,y)=>p.mouse.move(b.x+x*b.width,b.y+y*b.height,{steps:8});
+    await mouse(.06,.06);await p.mouse.down();await mouse(.87,.06);await mouse(.06,.78);await mouse(.06,.06);await p.mouse.up();
+    await p.locator('#photoKeep').click();
+  }
+  await selectLasso();if(process.env.PHOTO_SCREENSHOT)await p.screenshot({path:process.env.PHOTO_SCREENSHOT});
+  await p.locator('#photoCommit').click();await p.waitForFunction(id=>K.one()?.asset!==id,original);
+  const state=await p.evaluate(()=>({id:K.one().asset, data:K.data.get(K.one().asset), undo:K.scene.undo, bundle:bundle()}));
+  assert(state.undo.includes('Маска'));assert.equal(state.bundle.photos[state.id].base,original);
+  const a=await pixel(state.data);assert(a[0][0]>200&&a[0][3]===255&&a[1][3]===0&&a[2][3]===255);
+  console.log('PASS freehand lasso changes alpha, live preview and underlying base retained');
+  const download=async action=>{const wait=p.waitForEvent('download');await action();const dl=await wait;return fs.readFileSync(await dl.path())};
+  const png=await download(async()=>{await p.locator('#right [data-do=exportSelected]').click();await p.locator('#doExport').click()});
+  const g=await pixel('data:image/png;base64,'+png.toString('base64'));assert.deepEqual(g[1],[0,0,0,0]);assert.equal(g[0][3],255);
+  const svg=(await download(async()=>{await p.locator('#right [data-do=exportSelected]').click();await p.locator('#exFmt').selectOption('svg');await p.locator('#doExport').click()})).toString();
+  assert(!svg.includes(raw));assert(svg.includes(state.data));assert(!svg.includes(original));
+  assert.equal(await p.evaluate(orig=>Object.hasOwn(visibleProject().assets,orig),original),false);
+  console.log('PASS PNG alpha verified transparent, SVG embeds only masked render, interactive bundle excludes the base');
+  await p.locator('#board').focus();await p.keyboard.press('Control+z');await p.waitForFunction(id=>K.one()?.asset===id,original);
+  await p.keyboard.press('Control+Shift+z');await p.waitForFunction(id=>K.one()?.asset===id,state.id);
+  const file=await download(()=>p.keyboard.press('Control+s'));assert.deepEqual(JSON.parse(file).photos,state.bundle.photos);
+  await p.evaluate(()=>flushSave());await p.reload();await p.waitForFunction(()=>U.ready&&K.scene.page.nodes.length===1);
+  const row=p.locator('.layer').first();await row.click();
+  assert.equal(await p.evaluate(()=>K.one().asset),state.id);
+  await p.locator('#fileInput').setInputFiles({name:'saved.kroma',mimeType:'application/json',buffer:file});
+  await p.waitForFunction(()=>$('#toast').textContent.includes('Открыта локальная'));
+  await p.locator('.layer').first().click();
+  await p.locator('#right [data-do=photo]').click();await p.locator('#photoReset').click();await p.locator('#photoCommit').click();
+  await p.waitForFunction(id=>K.one()?.asset===id,original);
+  assert.deepEqual((await pixel(raw))[1],[21,92,206,255]);
+  console.log('PASS real undo and redo, IndexedDB reload, native project download/import then reset restores original pixels');
+  await p.setViewportSize({width:390,height:844});await p.locator('#top .toggleRight.monly').click();
+  await p.locator('#right [data-do=photo]').click();
+  await p.locator('.photoNumeric summary').click();await p.locator('#photoBounds button').click();
+  await p.locator('#photoHide').click();await p.locator('#photoCommit').click();
+  await p.waitForFunction(id=>K.one()?.asset!==id,original);
+  const current=await p.evaluate(()=>K.data.get(K.one().asset));
+  const x=await pixel(current);assert.equal(x[0][3],0);
+  console.log('PASS narrow layout supports numeric selection and inverse mask');
+  assert.deepEqual(errors,[]);
+ } finally {await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

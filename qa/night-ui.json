@@ -1,0 +1,22 @@
+{
+  "pass": 15,
+  "log": [
+    "original v0.1: all 169 layers, 4 pages via native file input",
+    "Ctrl+S downloads a genuine reimportable .kroma",
+    "create master / instance and edit original text through inspector",
+    "undo and redo update both rendered layers",
+    "asset library creates a second instance; detachment persists in downloaded file",
+    "checkpoint downloads, restores in a new project and leaves original unchanged",
+    "malformed JSON, invalid layer tree and missing image preserve open project",
+    "IndexedDB recovery clone and links survive reload (file protocol)",
+    "selection export downloads PNG and editable SVG, with no editor symbol IDs",
+    "interactive prototype export flattens links and preserves visual fallback",
+    "two simultaneous tabs: latest queued edit survives conflict; original remains unchanged",
+    "storage lost: switching blocked until manual .kroma download",
+    "aborted real IndexedDB transaction does not mark a revision saved; retry succeeds",
+    "390px mobile viewport: menu and genuine AMOLED theme reachable",
+    "offline file had zero external HTTP requests and uncaught page exceptions"
+  ],
+  "errors": [],
+  "net": []
+}

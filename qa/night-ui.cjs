@@ -1,0 +1,80 @@
+/* QA of the exact offline entry. Run locally with Node 18+, Playwright, Chromium. */
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
+const dir=path.resolve(__dirname,'..'), fixturePath=path.join(dir,'qa','legacy-v01.kroma');
+const log=[],errors=[],net=[];
+const mark=(x)=>{log.push(x);console.log('OK:',x)};
+const f=(name,data)=>({name,mimeType:'application/json',buffer:Buffer.from(typeof data==='string'?data:JSON.stringify(data))});
+const base={format:'Kroma',version:1,assets:{},doc:{version:1,name:'UI-оператор',active:0,pages:[{name:'Сцена',nodes:[{id:1,kind:'text',name:'Метка',x:20,y:20,w:160,h:60,text:'Полярный круг',fill:'#225533'}]}]}};
+(async()=>{const b=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/chromium',args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu']});
+try{
+ const ctx=await b.newContext({acceptDownloads:true,viewport:{width:1280,height:800},offline:true});
+ const page=await ctx.newPage();page.setDefaultTimeout(9000);
+ const monitor=p=>{p.on('pageerror',e=>errors.push(e.message));p.on('request',r=>{if(/^(http|ws)/.test(r.url()))net.push(r.url())})};monitor(page);
+ const open='file://'+path.join(dir,'dist/Kroma.html');await page.goto(open);await page.waitForFunction(()=>U.ready);
+ const click=(sel)=>page.locator(sel).first().click(),cmd=q=>click('[data-do="'+q+'"]');
+ const nativeImport=async(pkg,name)=>{await page.locator('#fileInput').setInputFiles(pkg);await page.waitForFunction(n=>K.scene.name===n,name);};
+ const json=()=>page.evaluate(()=>K.call({op:'save'}));
+ const download=async(action)=>{const response=page.waitForEvent('download');await action();const dl=await response;return {name:dl.suggestedFilename(),buf:fs.readFileSync(await dl.path())}};
+ const flush=()=>page.evaluate(()=>flushSave().then(()=>{}));
+ const toast=async text=>page.waitForFunction(t=>document.querySelector('#toast').textContent.includes(t)||document.querySelector('#dialogToast')?.textContent.includes(t),text);
+ const fixture=JSON.parse(fs.readFileSync(fixturePath,'utf8'));await nativeImport(fixturePath,fixture.doc.name);
+ assert.deepEqual(await json(),fixture.doc);mark('original v0.1: all 169 layers, 4 pages via native file input');
+ const changed=await download(()=>page.keyboard.press('Control+s'));assert.deepEqual(JSON.parse(changed.buf).doc,fixture.doc);mark('Ctrl+S downloads a genuine reimportable .kroma');
+ await nativeImport(f('layers.kroma',base),'UI-оператор');await click('.layer[data-id="1"]');await cmd('symbolMake');await cmd('symbolInsert:1');
+ assert.equal(await page.evaluate(()=>K.one().symbolOf),1);const id=await page.evaluate(()=>K.one().id);
+ await cmd('symbolLocate:1');const edit=page.locator('textarea[data-text="text"]');await edit.fill('Ледоход');await edit.press('Tab');
+ await page.waitForFunction(i=>K.by.get(i).text==='Ледоход',id);mark('create master / instance and edit original text through inspector');
+ await page.keyboard.press('Control+z');await page.waitForFunction(i=>K.by.get(i).text==='Полярный круг',id);
+ await page.keyboard.press('Control+Shift+z');await page.waitForFunction(i=>K.by.get(i).text==='Ледоход',id);mark('undo and redo update both rendered layers');
+ await cmd('tab:assets');await click('.symbolCard[data-do="symbolInsert:1"]');assert.equal(await page.evaluate(()=>K.scene.page.nodes.filter(n=>n.symbolOf).length),2);
+ const clone=await page.evaluate(()=>K.one().id);await cmd('symbolDetach');assert.equal(await page.evaluate(i=>!!K.by.get(i).symbolOf,clone),false);await cmd('tab:layers');
+ const bytes=await download(()=>page.keyboard.press('Control+s'));assert.equal(JSON.parse(bytes.buf).doc.pages[0].nodes.filter(n=>n.symbolOf).length,1);
+ mark('asset library creates a second instance; detachment persists in downloaded file');
+ const sourceKey=await page.evaluate(()=>DB.key);await cmd('docMenu');await cmd('recovery');await cmd('checkpoint');await page.locator('.recoveryRecord').waitFor();
+ const point=await download(()=>cmd('recoverFile:'+sourceKey));assert.equal(JSON.parse(point.buf).doc.pages[0].nodes[0].text,'Ледоход');await cmd('closeModal');
+ await click('.layer[data-id="1"]');await edit.fill('Вторая смена');await edit.press('Tab');await flush();
+ await cmd('docMenu');await cmd('recovery');await cmd('recover:'+sourceKey);await page.waitForFunction(()=>K.scene.name.includes('восстановлено'));
+ const keys=await page.evaluate(async(key)=>({current:DB.key,original:(await readDB('projects',key)).content.doc.pages[0].nodes[0].text,copy:K.by.get(1).text}),sourceKey);
+ assert.notEqual(keys.current,sourceKey);assert.equal(keys.original,'Вторая смена');assert.equal(keys.copy,'Ледоход');mark('checkpoint downloads, restores in a new project and leaves original unchanged');
+ const key=await page.evaluate(()=>DB.key),before=await json();
+ const bads=[['not JSON','JSON'],[JSON.stringify({...base,doc:{...base.doc,pages:[{nodes:[{id:1,kind:'group',parent:1}]}]}}),'Цикл'],[JSON.stringify({...base,doc:{...base.doc,pages:[{nodes:[{id:1,kind:'image',asset:'missing'}]}]}}),'изображения']];
+ for(const [bad,err] of bads){await page.locator('#fileInput').setInputFiles(f('bad.kroma',bad));await toast(err);assert.deepEqual(await json(),before);assert.equal(await page.evaluate(()=>DB.key),key);}
+ mark('malformed JSON, invalid layer tree and missing image preserve open project');
+ await flush();await page.reload();await page.waitForFunction(()=>U.ready&&K.scene?.name?.includes('восстановлено'));assert.deepEqual(await json(),before);mark('IndexedDB recovery clone and links survive reload (file protocol)');
+ await page.locator('.layer[data-id="1"]').click();await cmd('export');await page.locator('#exScope').selectOption('selection');
+ const png=await download(()=>cmd('doExport'));assert.equal(png.buf.subarray(1,4).toString(),'PNG');
+ await cmd('export');await page.locator('#exScope').selectOption('selection');await page.locator('#exFmt').selectOption('svg');
+ const svg=await download(()=>cmd('doExport'));assert.match(svg.buf.toString(),/Ледоход/);assert.doesNotMatch(svg.buf.toString(),/symbolMaster|symbolOf/);
+ mark('selection export downloads PNG and editable SVG, with no editor symbol IDs');
+ await cmd('docMenu');await cmd('prototypeExport');const html=await download(()=>cmd('exportInteractive'));
+ const pack=/<script id="kromaProject" type="application\/octet-stream">([^<]+)</.exec(html.buf.toString());
+ assert(pack);const flat=JSON.parse(Buffer.from(pack[1],'base64'));assert.equal(flat.doc.pages[0].nodes[0].text,'Ледоход');assert(flat.doc.pages[0].nodes.every(n=>!('symbolMaster'in n)&&!('symbolOf'in n)));mark('interactive prototype export flattens links and preserves visual fallback');
+ // Two tabs: inject two edits into native save queue during a deliberate write conflict.
+ const peer=await ctx.newPage();monitor(peer);await peer.goto(open);await peer.waitForFunction(()=>U.ready);assert.equal(await peer.evaluate(()=>DB.key),key);
+ await page.evaluate(async()=>{act('rename',{name:'Коллега · оригинал'});await flushSave()});
+ const fork=await peer.evaluate(async()=>{
+     act('rename',{name:'Моя копия A'});const a=flushSave();
+     act('rename',{name:'Моя копия B'});const b=flushSave();await Promise.all([a,b]);
+     return {key:DB.key,name:(await readDB('projects',DB.key)).content.doc.name};
+ });assert.notEqual(fork.key,key);assert.equal(fork.name,'Моя копия B');
+ assert.equal(await page.evaluate(async key=>(await readDB('projects',key)).content.doc.name,key),'Коллега · оригинал');
+ mark('two simultaneous tabs: latest queued edit survives conflict; original remains unchanged');
+ await peer.close();
+ await page.evaluate(()=>{window.savedDb=DB.db;DB.db=null;act('rename',{name:'Не терять'})});
+ await page.locator('#fileInput').setInputFiles(f('other.kroma',base));await toast('Текущий макет не закрыт');assert.equal((await json()).name,'Не терять');
+ const rescued=await download(()=>page.keyboard.press('Control+s'));assert.equal(JSON.parse(rescued.buf).doc.name,'Не терять');await nativeImport(f('other.kroma',base),'UI-оператор');
+ await page.evaluate(()=>{DB.db=window.savedDb;queueSave()});await flush();
+ mark('storage lost: switching blocked until manual .kroma download');
+ // Underlying transaction failure. The browser still performs the abort.
+ const aborted=await page.evaluate(async()=>{
+    const original=DB.db.transaction.bind(DB.db),initial=DB.stamp;
+    DB.db.transaction=function(...args){const tx=original(...args);if(args[1]==='readwrite')queueMicrotask(()=>{try{tx.abort()}catch{}});return tx};
+    act('rename',{name:'После ошибки'});await flushSave();const observed={dirty:DB.dirty,status:DB.status,sameStamp:initial===DB.stamp};
+    delete DB.db.transaction;await flushSave();return {...observed,retried:!DB.dirty&&(await readDB('projects',DB.key)).content.doc.name==='После ошибки'};
+ });assert.deepEqual(aborted,{dirty:true,status:'error',sameStamp:true,retried:true});mark('aborted real IndexedDB transaction does not mark a revision saved; retry succeeds');
+ await page.setViewportSize({width:390,height:844});await click('[data-do="menu"]');await click('#pop [data-do="themes"]');const am=page.locator('[data-do="themeSet:amoled"]');await am.click();assert.equal(await page.locator('html').getAttribute('data-theme'),'amoled');
+ mark('390px mobile viewport: menu and genuine AMOLED theme reachable');
+ assert.deepEqual(errors,[]);assert.deepEqual(net,[]);mark('offline file had zero external HTTP requests and uncaught page exceptions');
+ fs.writeFileSync(path.join(dir,'qa/night-ui.json'),JSON.stringify({pass:log.length,log,errors,net},null,2)+'\n');
+}finally{await b.close()}})().catch(e=>{console.error(e);process.exit(1)});

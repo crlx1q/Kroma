@@ -1,0 +1,15 @@
+/engine/target/
+/target/
+/node_modules/
+/deliver/
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
+*.log
+/qa/*.png
+/qa/photo-interactive.html
+/.openai/
+/dist/.openai/
+.env
+.env.*
